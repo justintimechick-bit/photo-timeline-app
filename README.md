@@ -1,56 +1,106 @@
-# Welcome to your Expo app 👋
+# Photo Timeline
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+A cross-platform (web + iOS + Android) app built with Expo where a signed-in user
+owns multiple named **timelines** of photos grouped by **the day they were taken**, with
+per-day **locations** (from photo GPS) and editable **descriptions**. Backend is Supabase
+(Auth, Postgres, Storage) with Row Level Security on all access.
 
-## Get started
+> **Status: Milestone 1 complete** (auth, timelines CRUD, HEIC/EXIF photo upload,
+> day-grouped timeline view with day detail, descriptions, and location).
 
-1. Install dependencies
+## Stack
 
+- **Expo SDK 57** + **Expo Router** (file-based routing), TypeScript (strict),
+  React Native + React Native Web — one codebase for web, iOS, Android.
+- **Supabase** — Auth (email/password), Postgres (metadata), Storage (images), RLS.
+- **@tanstack/react-query** — server-state caching + mutations.
+- **NativeWind** (Tailwind for RN) — styling on web + native.
+- **exifr** + **heic-to** (web) / **expo-image-picker** + **expo-image-manipulator** (native)
+  for the HEIC/EXIF pipeline.
+
+## Getting started
+
+1. **Install dependencies:**
    ```bash
    npm install
    ```
-
-2. Start the app
-
+2. **Set up Supabase** (one time): create a project at [supabase.com](https://supabase.com),
+   then in the SQL Editor run, in order, the files in [`supabase/`](supabase/):
+   `schema.sql` → `policies.sql` → `storage.sql`. See [`supabase/README.md`](supabase/README.md)
+   for the run order, the private `photos` bucket, and verification queries.
+3. **Configure env** — copy the example and fill in your project's values
+   (Project Settings → API):
    ```bash
-   npx expo start
+   cp .env.example .env
+   ```
+   ```
+   EXPO_PUBLIC_SUPABASE_URL=https://<your-ref>.supabase.co
+   EXPO_PUBLIC_SUPABASE_ANON_KEY=<anon-public-key>
+   ```
+   Only these public values live in the client (the anon key is public by design;
+   security comes from RLS). **Never put the Supabase service-role key in this app.**
+4. **Run:**
+   ```bash
+   npx expo start --web     # web
+   npx expo start           # then open in Expo Go / a dev build on a device
    ```
 
-In the output, you'll find options to open the app in a
+## What it does
 
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
+- **Auth** — email/password sign-up (with display name), sign-in, sign-out; session
+  persists across refresh; protected routes redirect signed-out users to sign-in.
+- **Timelines** — create/list/edit/delete multiple named timelines, each with a category.
+- **Photos** — add HEIC or JPEG photos; capture date + GPS are read from EXIF when present,
+  with a manual-date prompt when absent. Images are normalized to JPEG for display/upload.
+- **Timeline view** — photos grouped by the day they were taken (newest first). On
+  **desktop/web**, hovering a day previews its photos; on **mobile**, tapping opens it.
+- **Day detail** — all photos for a day, an editable description (saved to `day_entries`),
+  and a location badge linking to Google Maps when coordinates exist.
 
-You can start developing by editing the files inside the **app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
+## Project layout
 
-## Get a fresh project
+- `app/` — Expo Router routes (auth group, app group, timelines, day detail).
+- `src/lib/` — env validation + the platform-aware Supabase client.
+- `src/features/` — `auth`, `timelines`, `photos` (incl. platform-split `metadata.*`),
+  `dayEntries`.
+- `src/components/` — shared UI (`TimelineCard`, `DayRow`, `PhotoThumb`, `LocationBadge`,
+  `EmptyState`).
+- `supabase/` — SQL to run in the Supabase SQL editor + its README.
 
-When you're ready, run:
+## Assumptions & limitations (Milestone 1)
 
-```bash
-npm run reset-project
-```
+Behavior here is best-effort by design; these are known simplifications:
 
-This command will move the starter code to the **app-example** directory and create a blank **app** directory where you can start developing.
+- **EXIF / GPS are not guaranteed.** Some devices/tools don't record or strip them. Missing
+  capture date → the app prompts for a date; missing GPS → no location badge. On iOS the
+  picker doesn't always surface GPS.
+- **HEIC handling.** Browsers can't render HEIC and HEIC→JPEG conversion discards metadata,
+  so metadata is always read from the original file **before** converting. On web, `exifr`
+  cannot parse the HEIF `Exif`-item wrapper, so we extract the raw TIFF block from the file
+  and parse that. **The original HEIC is not preserved** — only the converted JPEG is stored
+  (a deliberate Milestone-1 decision).
+- **Timezones.** EXIF capture times are timezone-naive. `local_date` (used for grouping) is
+  taken from the recorded calendar date **as-is**, with no zone conversion; `taken_at` is
+  stored best-effort. A later milestone can refine using `OffsetTimeOriginal`.
+- **Location.** Shown as coordinates + a Google Maps link only — no in-app map rendering and
+  no reverse geocoding (place names) yet.
+- **No image downscaling** yet; large photos upload at full size (JPEG, quality ~0.9).
+- **Deleting a timeline** cascades its DB rows (photos, day entries) but leaves the image
+  files in Storage orphaned.
+- **Signed URLs** for private images expire after ~1h; the app re-signs while a screen is open.
 
-### Other setup steps
+## Security
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+- RLS is enabled on every table; policies scope to the authenticated owner
+  (`auth.uid() = user_id`, or `= id` for profiles).
+- The Storage bucket is **private**; objects are namespaced under `${userId}/` and served via
+  short-lived signed URLs.
+- Only `EXPO_PUBLIC_SUPABASE_URL` + `EXPO_PUBLIC_SUPABASE_ANON_KEY` are in the client. The
+  service-role key must never be added to the app.
 
-## Learn more
+## Future milestones (out of scope for Milestone 1)
 
-To learn more about developing your project with Expo, look at the following resources:
-
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
-
-## Join the community
-
-Join our community of developers creating universal apps.
-
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+Map rendering; reverse geocoding (GPS → place name); tagging people/subjects within a
+timeline; sharing/collaboration between users; offline caching & sync; push notifications;
+EAS Build + App Store/Play packaging; bulk import; video / Live Photos; search; preserving
+the original HEIC alongside the JPEG.
